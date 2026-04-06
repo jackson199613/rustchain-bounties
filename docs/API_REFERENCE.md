@@ -1,148 +1,199 @@
-# RustChain API Reference (Draft)
+# RustChain API Reference & Miner Guide (V2 Draft)
 
-This document provides a comprehensive reference for all REST API endpoints available in the RustChain ecosystem, including the core blockchain functions and the SophiaCore (RIP-306) attestation inspector.
-
-## Base URL
-- Production: `https://api.rustchain.org/v1`
-- Node (Self-signed): `https://<node-ip>/`
+This document provides a high-accuracy reference for the RustChain node API and the native Rust miner configuration, based on the `rustchain-miner` source code (v2.2.1-rip200).
 
 ---
 
-## 1. System Endpoints
+## Part 1: API Reference
 
-### GET /health
-Returns the health status of the node.
-- **Example**: `curl -sk https://50.28.86.131/health`
-- **Response**:
-  ```json
-  {
-    "ok": true,
-    "version": "1.0.0",
-    "uptime_s": 3600,
-    "db_rw": true
-  }
-  ```
+**Base URL:** `https://50.28.86.131`  
+**Protocol:** HTTPS (Self-signed certificate)
 
-### GET /api/stats
-Returns aggregate network statistics.
-- **Example**: `curl -sk https://50.28.86.131/api/stats`
+### Endpoints
 
----
+#### 1. GET `/health`
+Check node health, uptime, and version.
 
-## 2. Blockchain Endpoints
+**Response Example (200 OK):**
+```json
+{
+  "ok": true,
+  "version": "2.2.1-rip200",
+  "uptime_s": 31284,
+  "db_rw": true
+}
+```
 
-### GET /epoch
-Returns information about the current mining epoch.
-- **Example**: `curl -sk https://50.28.86.131/epoch`
-- **Response**:
-  ```json
-  {
-    "epoch": 123,
-    "slot": 45,
-    "blocks_per_epoch": 1000,
-    "enrolled_miners": 50,
-    "epoch_pot": 150.0
-  }
-  ```
+#### 2. GET `/epoch`
+Retrieve current blockchain epoch information.
 
-### GET /block/{block_number}
-Returns information about a specific block.
-- **Path Parameters**: `block_number` (integer)
+**Response Example (200 OK):**
+```json
+{
+  "epoch": 104,
+  "slot": 15066,
+  "blocks_per_epoch": 144,
+  "enrolled_miners": 30,
+  "epoch_pot": 1.5
+}
+```
 
----
+#### 3. POST `/attest/challenge`
+Request a new hardware attestation challenge.
 
-## 3. Mining & Attestation Endpoints
+**Request Body:** `{}` (Empty JSON)
 
-### POST /epoch/enroll
-Enrolls a miner for the current epoch with hardware details.
-- **Request Body**:
-  ```json
-  {
-    "miner_pubkey": "string",
-    "miner_id": "string",
-    "device": {
-      "family": "PowerPC G4",
-      "arch": "ppc"
+**Response Example (201 Created):**
+```json
+{
+  "nonce": "a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6",
+  "server_time": 1670000000,
+  "expires_at": 1670003600
+}
+```
+
+#### 4. POST `/attest/submit`
+Submit a completed hardware attestation for verification.
+
+**Request Body Example:**
+```json
+{
+  "miner": "my_wallet_id",
+  "miner_id": "my_wallet_id",
+  "nonce": "a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6",
+  "report": {
+    "cpu_model": "Apple M1",
+    "cpu_cores": 8,
+    "ram_gb": 16,
+    "os": "macos"
+  },
+  "device": {
+    "device_family": "apple-silicon",
+    "device_arch": "aarch64",
+    "device_model": "MacBookPro17,1"
+  },
+  "signals": {
+    "macs": ["00:1a:2b:3c:4d:5e"],
+    "uptime": 86400
+  },
+  "fingerprint": {
+    "all_passed": true,
+    "checks": {
+      "cpu_id": {
+        "passed": true,
+        "data": "GenuineApple"
+      },
+      "pvr_check": {
+        "passed": true,
+        "data": "0x00010002"
+      }
     }
   }
-  ```
+}
+```
 
-### POST /attest/challenge
-Generates a challenge nonce for Proof-of-Attestation (PoA).
-- **Example**: `curl -sk -X POST https://50.28.86.131/attest/challenge`
-- **Response**:
-  ```json
-  {
-    "nonce": "a1b2c3d4...",
-    "expires_at": 1640000000
+**Response Example (200 OK):**
+```json
+{
+  "status": "success",
+  "error": null,
+  "reward_eligible": true
+}
+```
+
+#### 5. POST `/epoch/enroll`
+Enroll a miner in the current epoch.
+
+**Request Body:**
+```json
+{
+  "miner_pubkey": "my_wallet_id",
+  "miner_id": "my_wallet_id",
+  "device": {
+    "family": "apple-silicon",
+    "arch": "aarch64"
   }
-  ```
+}
+```
 
-### POST /attest/submit
-Submits the completed PoA payload.
-- **Request Body**: JSON payload containing the signed nonce and hardware fingerprints.
+**Response Example (200 OK):**
+```json
+{
+  "status": "enrolled",
+  "epoch": 104
+}
+```
 
-### GET /api/miners
-Returns a list of currently active miners.
-- **Query Parameters**: `limit`, `offset`
+#### 6. GET `/wallet/balance`
+Check the RTC balance for a specific miner/wallet ID.
+
+**Query Parameters:**
+- `miner_id`: (Required) The wallet ID to check.
+
+**Example:** `GET /wallet/balance?miner_id=my_wallet_id`
+
+**Response Example (200 OK):**
+```json
+{
+  "miner_id": "my_wallet_id",
+  "amount_rtc": 10.5,
+  "amount_i64": 10500000000
+}
+```
 
 ---
 
-## 4. Wallet & Withdraw Endpoints
+## Part 2: Miner Guide (Native Rust)
 
-### GET /wallet/balance
-Returns the balance for a specific miner/wallet ID.
-- **Query Parameters**: `miner_id` (required)
-- **Example**: `curl -sk "https://50.28.86.131/wallet/balance?miner_id=YOUR_ID"`
+The `rustchain-miner` is the high-performance native implementation for RustChain. It performs full RIP-PoA hardware fingerprinting.
 
-### POST /withdraw/register
-Registers an SR25519 key for secure withdrawals.
-- **Request Body**:
-  ```json
-  {
-    "miner_pk": "hex_public_key",
-    "withdrawal_pk": "sr25519_public_key"
-  }
-  ```
+### Configuration (CLI Flags)
 
-### POST /withdraw/request
-Requests an RTC token withdrawal.
-- **Request Body**:
-  ```json
-  {
-    "miner_pk": "hex_public_key",
-    "amount": 100,
-    "signature": "signed_by_withdrawal_key"
-  }
-  ```
+| Flag | Argument | Default | Description |
+|------|----------|---------|-------------|
+| `--wallet` | `<STRING>` | None | **Required.** Your wallet or miner identifier. |
+| `--node` | `<URL>` | `https://50.28.86.131` | The RustChain node to communicate with. |
+| `--dry-run` | None | N/A | Build and display the attestation payload without submitting it. |
+| `--show-payload` | None | N/A | Print the exact JSON payload being sent to the node. |
+| `--test-only` | None | N/A | Run local hardware fingerprinting checks only (useful for debugging). |
 
-### GET /withdraw/status/{withdrawal_id}
-Checks the status of a specific withdrawal request.
+### Quick Start
+
+1. **Build the miner:**
+   ```bash
+   cargo build --release
+   ```
+
+2. **Run with your wallet:**
+   ```bash
+   ./target/release/rustchain-miner --wallet my_wallet_id
+   ```
+
+3. **Verify locally (Dry Run):**
+   ```bash
+   ./target/release/rustchain-miner --wallet my_wallet_id --dry-run --show-payload
+   ```
+
+### Running as a Systemd Service (Linux)
+
+Create `/etc/systemd/system/rustchain-miner.service`:
+
+```ini
+[Unit]
+Description=RustChain Native Miner
+After=network.target
+
+[Service]
+Type=simple
+User=your_user
+ExecStart=/usr/local/bin/rustchain-miner --wallet your_wallet_id
+Restart=always
+RestartSec=10
+Environment=RUST_LOG=info
+
+[Install]
+WantedBy=multi-user.target
+```
 
 ---
-
-## 5. SophiaCore (RIP-306) Endpoints
-*AI-powered hardware validation and anomaly detection.*
-
-### POST /sophia/inspect
-Submits a fingerprint bundle for semantic analysis.
-- **Response**: Verdict (APPROVED, CAUTIOUS, SUSPICIOUS, REJECTED), confidence, and reasoning.
-
-### GET /sophia/status/{miner_id}
-Returns the latest inspection result for a miner.
-
-### GET /sophia/stats
-Returns aggregate statistics for SophiaCore inspections.
-
-### GET /sophia/health
-Checks the status of the SophiaCore service and Ollama host.
-
----
-
-## Error Codes
-- **200**: Success
-- **400**: Bad Request (invalid parameters)
-- **401**: Unauthorized
-- **404**: Not Found
-- **429**: Rate Limited (wait before retrying)
-- **500**: Internal Server Error
+*Generated based on source code in `rustchain-miner/src/` as of April 2026.*
